@@ -2,29 +2,275 @@
 title: "2026-03-06_hw02"
 author: "Chris"
 date: "2026-03-06"
-output: html_document
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+    theme: cosmo
+    number_sections: true
+    css: sytle.css
 ---
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+```{r message=FALSE}
+library(tidyverse)
+
+set.seed(202603)
 ```
 
-## R Markdown
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
 
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+# Problem One
 
-```{r cars}
-summary(cars)
+## Question One
+
+```{r}
+df_sim_one <- tibble(x = rweibull(n = 200, shape = 2, scale = 1))
+
+fig_p1_q1 <- df_sim_one |>
+  ggplot(aes(x = x)) + geom_histogram(fill = "steelblue", color = "red")
+
+ggsave("plots/2026-03-06_fig-hist_p1-q1.png", fig_p1_q1)
 ```
 
-## Including Plots
 
-You can also embed plots, for example:
+## Question Two: Golden Section Method
 
-```{r pressure, echo=FALSE}
-plot(pressure)
+```{r}
+likeli_weibull <- function(k, x){
+  n <- length(x) 
+  res <- n * log(k) - (n / k) * log(mean(x ^ k)) + (k - 1) * sum(log(x))
+  
+  return(res)
+}
 ```
 
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+
+```{r}
+golden_section <- function(x, f, a, b, tol = 1e-5, maxitr = 10000){
+  phi <- (1 + sqrt(5)) / 2
+  
+  # initial a, b, c and d
+  c <- b - (b - a) / phi
+  d <- a + (b - a) / phi
+  
+  fc <- f(c, x)
+  fd <- f(d, x)
+  
+  iter <- 0
+  
+  while((b - a) > tol && iter < maxitr){
+    iter <- iter + 1
+    
+    if(fc < fd){
+      a <- c
+      b <- b
+      c <- d
+      fc <- fd
+      d <- a + (b - a) / phi
+      fd <- f(d, x)
+    }else{
+      a <- a
+      b <- d
+      d <- c
+      fd <- fc
+      c <- b - (b - a) / phi
+      fc <- f(c, x)
+    }
+  }
+  
+  k_hat <- (a + b) / 2
+  f_hat <- f(k_hat, x)
+  
+   list(
+    k_hat = k_hat,
+    objective_value = f_hat,
+    iterations = iter,
+    interval = c(a, b)
+  )
+}
+```
+
+
+
+```{r}
+golden_sec_weibull <- golden_section(
+  f = likeli_weibull,
+  a = 0.001,
+  b = 30,
+  maxitr = 1000,
+  x = df_sim_one$x
+)
+
+golden_sec_weibull
+```
+
+
+## Bisection Method
+
+
+```{r}
+gradient_weibull <- function(k, x){
+  n <- length(x)
+  res <- n / k + (n / k^2) * log(mean(x^k)) -(n / k) * (sum(x^k * log(x)) / sum(x^k)) + sum(log(x))
+  return(res)
+}
+```
+
+
+```{r}
+bisection <- function(x, a, b, f, tol = 1e-10, maxitr = 1000){
+  fa <- f(a, x)
+  fb <- f(b, x)
+  
+  if(fa * fb > 0){
+    stop("Root not bracketed")
+  }
+  
+  iter <- 0
+  while(abs(b - a) > tol && iter < maxitr){
+    m <- 0.5 * (a + b)
+    fm <- f(m, x)
+    if(fa * fm < 0){
+      a <- a
+      fa <- f(a, x)
+      b <- m
+      fb <- f(m, x)
+    }else{
+      a <- m
+      fa <- f(m, x)
+      b <- b
+      fb <- f(b, x)
+    }
+    iter <- iter + 1
+  }
+  k_hat <- 0.5 * (a + b)
+  f_hat <- f(k_hat, x)
+  res <- list(
+    iterations = iter, k_hat = k_hat, interval = c(a, b)
+  )
+  return(res)
+}
+```
+
+
+```{r}
+result_bisection_weibull <- bisection(
+  x = df_sim_one$x,
+  a = 0.001,
+  b = 30, 
+  f = gradient_weibull
+)
+result_bisection_weibull
+
+k_hat_bis <- result_bisection_weibull$k_hat
+
+loglik_bis <- likeli_weibull(k_hat_bis, df_sim_one$x)
+loglik_bis
+```
+
+
+
+## Newton Method
+
+```{r}
+hessian_weibull <- function(k, x){
+  n <- length(x)
+  
+  if (k <= 0) return(NA_real_)
+  
+  lx <- log(x)
+  xk <- x^k
+  
+  S0 <- sum(xk)
+  S1 <- sum(xk * lx)
+  S2 <- sum(xk * lx^2)
+  
+  term1 <- -n / k^2
+  term2 <- -(2 * n / k^3) * log(S0 / n)
+  term3 <- (2 * n / k^2) * (S1 / S0)
+  term4 <- -(n / k) * ((S2 * S0 - S1^2) / S0^2)
+  
+  res <- term1 + term2 + term3 + term4
+  
+  return(res)
+}
+```
+
+
+
+```{r}
+newton_weibull <- function(x, k0, tol = 1e-10, maxitr = 1000){
+  k_old <- k0
+  iter <- 0
+  
+  while (iter < maxitr){
+    iter <- iter + 1
+    
+    g  <- gradient_weibull(k_old, x)
+    gp <- hessian_weibull(k_old, x)
+    
+    if (is.na(g) || is.na(gp)) {
+      stop("Derivative evaluation failed.")
+    }
+    
+    if (abs(gp) < 1e-12) {
+      stop("Second derivative too close to zero.")
+    }
+    
+    k_new <- k_old - g / gp
+    
+    # keep k positive
+    if (k_new <= 0) {
+      stop("Newton update produced non-positive k.")
+    }
+    
+    if (abs(k_new - k_old) < tol) {
+      break
+    }
+    
+    k_old <- k_new
+  }
+  
+  list(
+    k_hat = k_new,
+    objective_value = likeli_weibull(k_new, x),
+    iterations = iter
+  )
+}
+```
+
+
+
+```{r}
+result_newton_weibull <- newton_weibull(
+  x = df_sim_one$x,
+  k0 = 2
+)
+
+result_newton_weibull
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
